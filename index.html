@@ -1,0 +1,296 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Chat with Dost</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;700&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #0d1117;
+        }
+        .main-container {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 80vh;
+            max-height: 80vh;
+        }
+        .input-group {
+            display: flex;
+            align-items: center;
+            width: 100%;
+        }
+        #loading-indicator {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            transform: translate(-50%, -50%);
+            display: none;
+            color: #8b5cf6;
+        }
+        #loading-indicator span {
+            animation: pulse 1.5s infinite;
+        }
+        @keyframes pulse {
+            0%, 100% {
+                opacity: 1;
+            }
+            50% {
+                opacity: 0.5;
+            }
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-100 flex flex-col items-center justify-center min-h-screen p-4">
+
+    <div class="w-full max-w-2xl bg-gray-800 rounded-3xl shadow-xl flex flex-col h-[80vh] overflow-hidden p-8">
+        
+        <!-- Header -->
+        <div class="p-4 bg-gray-700 rounded-t-3xl border-b-2 border-gray-600 flex items-center justify-center relative -m-8 mb-4">
+            <h1 class="text-2xl font-bold text-white">Chat with Dost</h1>
+        </div>
+        
+        <!-- Main content area for image -->
+        <div class="flex-grow flex items-center justify-center relative p-4">
+            <img id="avatar-image" src="https://placehold.co/400x400/1a2333/d1d5db?text=I+am+your+friend" alt="Dost Avatar" class="rounded-full shadow-lg max-w-full h-auto max-h-full object-contain transition-all duration-300 ease-in-out">
+            
+            <!-- Loading indicator -->
+            <div id="loading-indicator" class="flex items-center space-x-2">
+                <span class="text-3xl">.</span>
+                <span class="text-3xl delay-150">.</span>
+                <span class="text-3xl delay-300">.</span>
+            </div>
+        </div>
+        
+        <!-- Input areas -->
+        <div class="p-4 bg-gray-700 rounded-b-3xl border-t-2 border-gray-600 -m-8 mt-4">
+            <!-- Original Chat Input -->
+            <div class="mb-4">
+                <p class="text-sm text-gray-400 mb-2">Chat with your Dost</p>
+                <div class="input-group">
+                    <input type="text" id="user-input" placeholder="Say something to your friend..." class="w-full p-3 bg-gray-900 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-purple-500 rounded-l-full border-2 border-gray-900 transition-all">
+                    <button id="send-btn" class="p-3 bg-purple-600 text-white rounded-r-full hover:bg-purple-700 focus:outline-none focus:ring-2 focus:ring-purple-500 transition-all active:bg-purple-800">
+                        <svg xmlns="http://www.w3.org/2000/svg" class="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+                        </svg>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Audio element for TTS -->
+    <audio id="tts-audio" class="hidden"></audio>
+
+    <script>
+        // Global variables for API key and URLs
+        const apiKey = "";
+        const textApiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-05-20:generateContent?key=${apiKey}`;
+        const imageApiUrl = `https://generativelanguage.googleapis.com/v1beta/models/imagen-3.0-generate-002:predict?key=${apiKey}`;
+        const ttsApiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-tts:generateContent?key=${apiKey}`;
+
+        // DOM elements
+        const userInput = document.getElementById('user-input');
+        const sendBtn = document.getElementById('send-btn');
+        const loadingIndicator = document.getElementById('loading-indicator');
+        const ttsAudio = document.getElementById('tts-audio');
+        const avatarImage = document.getElementById('avatar-image');
+
+        // Function to show/hide loading indicator
+        function showLoading(show) {
+            loadingIndicator.style.display = show ? 'flex' : 'none';
+            sendBtn.disabled = show;
+            userInput.disabled = show;
+        }
+
+        // Helper function to convert base64 to an ArrayBuffer
+        function base64ToArrayBuffer(base64) {
+            const binaryString = atob(base64);
+            const len = binaryString.length;
+            const bytes = new Uint8Array(len);
+            for (let i = 0; i < len; i++) {
+                bytes[i] = binaryString.charCodeAt(i);
+            }
+            return bytes.buffer;
+        }
+
+        // Helper function to create a WAV file from PCM data
+        function pcmToWav(pcmData, sampleRate) {
+            const buffer = new ArrayBuffer(44 + pcmData.length * 2);
+            const view = new DataView(buffer);
+            let offset = 0;
+
+            const writeString = (str) => {
+                for (let i = 0; i < str.length; i++) {
+                    view.setUint8(offset++, str.charCodeAt(i));
+                }
+            };
+
+            const writeUint32 = (val) => {
+                view.setUint32(offset, val, true);
+                offset += 4;
+            };
+
+            const writeUint16 = (val) => {
+                view.setUint16(offset, val, true);
+                offset += 2;
+            };
+
+            // RIFF header
+            writeString('RIFF');
+            writeUint32(36 + pcmData.length * 2);
+            writeString('WAVE');
+
+            // fmt chunk
+            writeString('fmt ');
+            writeUint32(16);
+            writeUint16(1); // Audio format (1 for PCM)
+            writeUint16(1); // Number of channels
+            writeUint32(sampleRate); // Sample rate
+            writeUint32(sampleRate * 2); // Byte rate
+            writeUint16(2); // Block align
+            writeUint16(16); // Bits per sample
+
+            // data chunk
+            writeString('data');
+            writeUint32(pcmData.length * 2);
+            for (let i = 0; i < pcmData.length; i++) {
+                view.setInt16(offset, pcmData[i], true);
+                offset += 2;
+            }
+
+            return new Blob([view], { type: 'audio/wav' });
+        }
+
+        // Main function to handle conversation flow (text, audio, image)
+        async function sendMessage() {
+            const userText = userInput.value.trim();
+            if (!userText) return;
+
+            // Clear input and show loading indicator
+            userInput.value = '';
+            showLoading(true);
+
+            try {
+                // 1. Get witty text response from LLM
+                const textPayload = {
+                    contents: [{ parts: [{ text: userText }] }],
+                    systemInstruction: {
+                        parts: [{ text: `You are a friendly, helpful, and conversational AI assistant named Dost. You will respond in a casual, friendly tone in Hindi. Your replies should be full of warmth and personality, like a good friend.` }]
+                    },
+                };
+
+                const textResponse = await fetch(textApiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(textPayload)
+                });
+                const textResult = await textResponse.json();
+                const botText = textResult?.candidates?.[0]?.content?.parts?.[0]?.text;
+
+                if (!botText) {
+                    throw new Error("Could not get a response from the text model.");
+                }
+
+                // 2. Get TTS audio from the bot's response
+                const ttsPayload = {
+                    contents: [{ parts: [{ text: botText }] }],
+                    generationConfig: {
+                        responseModalities: ["AUDIO"],
+                        speechConfig: {
+                            voiceConfig: {
+                                prebuiltVoiceConfig: { voiceName: 'Achird' } // A friendly Hindi voice
+                            }
+                        }
+                    },
+                    model: "gemini-2.5-flash-preview-tts"
+                };
+
+                const ttsResponse = await fetch(ttsApiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(ttsPayload)
+                });
+                
+                if (!ttsResponse.ok) {
+                    console.error("TTS API call failed with status:", ttsResponse.status, await ttsResponse.text());
+                    throw new Error("TTS API call failed.");
+                }
+
+                const ttsResult = await ttsResponse.json();
+                const audioDataPart = ttsResult?.candidates?.[0]?.content?.parts?.[0];
+
+                if (!audioDataPart || !audioDataPart.inlineData || !audioDataPart.inlineData.data) {
+                    console.error("TTS API response missing expected audio data:", ttsResult);
+                    throw new Error("Could not get audio data from the TTS model.");
+                }
+
+                // Process and play audio
+                const audioData = audioDataPart.inlineData.data;
+                const mimeType = audioDataPart.inlineData.mimeType;
+                const sampleRateMatch = mimeType.match(/rate=(\d+)/);
+                const sampleRate = sampleRateMatch ? parseInt(sampleRateMatch[1], 10) : 16000;
+
+                const pcmArrayBuffer = base64ToArrayBuffer(audioData);
+                const pcm16 = new Int16Array(pcmArrayBuffer);
+                const wavBlob = pcmToWav(pcm16, sampleRate);
+                const audioUrl = URL.createObjectURL(wavBlob);
+                
+                ttsAudio.src = audioUrl;
+                ttsAudio.play();
+
+                // 3. Generate the image in the background
+                const imagePrompt = `A highly detailed cartoon illustration of a friendly and helpful character, with a warm smile. The style should be vibrant, playful, and modern, with studio lighting and a clean background.`;
+
+                const imagePayload = {
+                    instances: {
+                        prompt: imagePrompt
+                    },
+                    parameters: { "sampleCount": 1 }
+                };
+
+                const imageResponse = await fetch(imageApiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(imagePayload)
+                });
+                const imageResult = await imageResponse.json();
+                
+                if (imageResult.predictions && imageResult.predictions.length > 0 && imageResult.predictions[0].bytesBase64Encoded) {
+                    const imageData = imageResult.predictions[0].bytesBase64Encoded;
+                    const imageUrl = `data:image/png;base64,${imageData}`;
+                    avatarImage.src = imageUrl;
+                } else {
+                    throw new Error("Could not generate an image.");
+                }
+
+            } catch (error) {
+                console.error("Error during interaction:", error);
+                // Fallback to a message on the image itself
+                avatarImage.src = `https://placehold.co/400x400/1a2333/d1d5db?text=Error!`;
+            } finally {
+                showLoading(false);
+                userInput.focus();
+            }
+        }
+
+        // Event listeners
+        sendBtn.addEventListener('click', sendMessage);
+        userInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+                sendMessage();
+            }
+        });
+        
+        // Focus on input when the page loads
+        window.addEventListener('load', () => {
+            userInput.focus();
+        });
+    </script>
+</body>
+</html>
